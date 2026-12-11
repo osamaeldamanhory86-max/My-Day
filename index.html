@@ -1,0 +1,975 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>قائمة العبادات والأعمال اليومية - متابعة شهرية</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            cairo: ['Cairo', 'sans-serif'],
+          },
+          colors: {
+            oliveDark: '#3f4a28',
+            oliveMid: '#687646',
+            oliveSoft: '#eef1e6',
+            creamBg: '#f8f7f1',
+            goldAccent: '#b48a3c',
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    body { font-family: 'Cairo', sans-serif; background-color: #f8f7f1; color: #2c331d; }
+  </style>
+</head>
+<body class="min-h-screen pb-14">
+  <div id="app" class="max-w-3xl mx-auto px-3 sm:px-5 pt-4"></div>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import {
+      getAuth,
+      GoogleAuthProvider,
+      signInWithPopup,
+      signOut,
+      onAuthStateChanged
+    } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+    import {
+      getFirestore,
+      doc,
+      getDoc,
+      setDoc
+    } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyBvsqCY1CU-B9aeaRsJXrbozVrQkArM2aw",
+      authDomain: "my-day-31861.firebaseapp.com",
+      projectId: "my-day-31861",
+      storageBucket: "my-day-31861.firebasestorage.app",
+      messagingSenderId: "798330213986",
+      appId: "1:798330213986:web:371587ff15f136a64e633b",
+      measurementId: "G-TXYS4P98RY"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getFirestore(app);
+    const googleProvider = new GoogleAuthProvider();
+
+    const DAYS = Array.from({ length: 30 }, (_, i) => i + 1);
+
+    const TASBIH_ITEMS = [
+      { id: "subhanallah", label: "سبحان الله وبحمده / سبحان الله", step: 100 },
+      { id: "alhamdulillah", label: "الحمد لله", step: 100 },
+      { id: "allahuakbar", label: "الله أكبر", step: 100 },
+      { id: "tahleel", label: "لا إله إلا الله", step: 100 },
+      { id: "istighfar", label: "أستغفر الله وأتوب إليه / سيد الاستغفار", step: 100 },
+      { id: "hawqala", label: "لا حول ولا قوة إلا بالله (الحوقلة)", step: 100 },
+    ];
+
+    const PRAYERS = [
+      { id: "fajr", label: "الفجر" },
+      { id: "dhuhr", label: "الظهر" },
+      { id: "asr", label: "العصر" },
+      { id: "maghrib", label: "المغرب" },
+      { id: "isha", label: "العشاء" },
+      { id: "rawatib", label: "السنن الرواتب" },
+    ];
+
+    const DAILY_PLUS_ITEMS = [
+      { id: "lesson", label: "درس ديني / سيرة / فقه (بالدقائق)", step: 15 },
+      { id: "hadith", label: "قراءة وحفظ حديث (عدد الأحاديث)", step: 1 },
+      { id: "book", label: "قراءة كتاب (عدد الصفحات)", step: 10 },
+      { id: "skill", label: "تعلّم مهارة (بالدقائق)", step: 20 },
+    ];
+
+    function createEmptyMonthData() {
+      const days = {};
+      for (let d = 1; d <= 30; d++) {
+        days[d] = {
+          prayers: { fajr: "", dhuhr: "", asr: "", maghrib: "", isha: "", rawatib: "" },
+          quranPages: 0,
+          quranSurah: "",
+          quranMemorize: false,
+          quranTadabbur: false,
+          adhkarMorning: false,
+          adhkarEvening: false,
+          adhkarAfterPrayerCount: 0,
+          duhaRakats: 0,
+          tasbih: {
+            subhanallah: 0,
+            alhamdulillah: 0,
+            allahuakbar: 0,
+            tahleel: 0,
+            istighfar: 0,
+            hawqala: 0,
+          },
+          salawatCount: 0,
+          salawatFridayBonus: false,
+          nightPrayerRakats: 0,
+          witrDone: false,
+          saharIstighfar: false,
+          dailyPlus: { lesson: 0, hadith: 0, book: 0, skill: 0 },
+          sleepWudu: false,
+          sleepSurahs: false,
+          sleepTasbih: false,
+          duaTimes: false,
+          duaSelfFamily: false,
+          duaUnseen: false,
+        };
+      }
+      return days;
+    }
+
+    const state = {
+      user: null,
+      loadingUser: true,
+      savingStatus: "",
+      monthName: new Date().toLocaleDateString("ar-EG", { month: "long", year: "numeric" }),
+      activeTab: "log", // log | summary | reports
+      selectedDay: Math.min(30, Math.max(1, new Date().getDate())),
+      reportScope: "month", // month | week1 | week2 | week3 | week4
+      days: createEmptyMonthData(),
+      toast: "",
+    };
+
+    function showToast(msg) {
+      state.toast = msg;
+      render();
+      setTimeout(() => {
+        if (state.toast === msg) {
+          state.toast = "";
+          render();
+        }
+      }, 2500);
+    }
+
+    function getDocRef(uid, monthKey) {
+      return doc(db, "users", uid, "months", monthKey);
+    }
+
+    function getMonthKey() {
+      return state.monthName.trim().replace(/\s+/g, "_") || "default_month";
+    }
+
+    async function loadUserMonthData() {
+      if (!state.user) return;
+      state.savingStatus = "جاري تحميل السجل...";
+      render();
+      try {
+        const ref = getDocRef(state.user.uid, getMonthKey());
+        const snap = await getDoc(ref);
+        const fresh = createEmptyMonthData();
+        if (snap.exists() && snap.data().days) {
+          for (let d = 1; d <= 30; d++) {
+            const savedDay = snap.data().days[d] || {};
+            fresh[d] = {
+              ...fresh[d],
+              ...savedDay,
+              prayers: { ...fresh[d].prayers, ...(savedDay.prayers || {}) },
+              tasbih: { ...fresh[d].tasbih, ...(savedDay.tasbih || {}) },
+              dailyPlus: { ...fresh[d].dailyPlus, ...(savedDay.dailyPlus || {}) },
+            };
+          }
+        }
+        state.days = fresh;
+        state.savingStatus = "تم الحفظ سحابياً ✓";
+      } catch (err) {
+        console.error(err);
+        state.savingStatus = "تعذر المزامنة - تحقق من قواعد Firestore";
+      }
+      render();
+    }
+
+    let saveTimer = null;
+    function scheduleSave() {
+      if (!state.user) return;
+      state.savingStatus = "جاري الحفظ...";
+      render();
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(async () => {
+        try {
+          const ref = getDocRef(state.user.uid, getMonthKey());
+          await setDoc(ref, {
+            monthName: state.monthName,
+            userName: state.user.displayName || "",
+            email: state.user.email || "",
+            updatedAt: new Date().toISOString(),
+            days: state.days,
+          }, { merge: true });
+          state.savingStatus = "محفوظ على حسابك ✓";
+        } catch (err) {
+          console.error(err);
+          state.savingStatus = "خطأ في الحفظ";
+        }
+        render();
+      }, 450);
+    }
+
+    function evaluateDay(dayObj) {
+      const completed = [];
+      const missed = [];
+
+      const obligatoryIds = ["fajr", "dhuhr", "asr", "maghrib", "isha"];
+      const prayedCount = obligatoryIds.filter((id) => Boolean(dayObj.prayers[id])).length;
+      if (prayedCount === 5) {
+        completed.push("الصلوات الخمس كاملة");
+      } else {
+        const missingNames = obligatoryIds
+          .filter((id) => !dayObj.prayers[id])
+          .map((id) => PRAYERS.find((p) => p.id === id).label);
+        missed.push(`الصلوات (${prayedCount}/5) — ينقصك: ${missingNames.join("، ")}`);
+      }
+
+      if (Number(dayObj.quranPages) > 0 || dayObj.quranMemorize) {
+        completed.push(`ورد القرآن (${Number(dayObj.quranPages)} صفحة${dayObj.quranSurah ? " - " + dayObj.quranSurah : ""})`);
+      } else {
+        missed.push("ورد القرآن اليومي");
+      }
+
+      if (dayObj.adhkarMorning && dayObj.adhkarEvening) {
+        completed.push("أذكار الصباح والمساء");
+      } else if (dayObj.adhkarMorning || dayObj.adhkarEvening) {
+        missed.push(dayObj.adhkarMorning ? "أذكار المساء" : "أذكار الصباح");
+      } else {
+        missed.push("أذكار الصباح والمساء");
+      }
+
+      if (Number(dayObj.duhaRakats) > 0) {
+        completed.push(`صلاة الضحى (${Number(dayObj.duhaRakats)} ركعات)`);
+      } else {
+        missed.push("صلاة الضحى");
+      }
+
+      const tasbihTotal = TASBIH_ITEMS.reduce((sum, item) => sum + Number(dayObj.tasbih[item.id] || 0), 0);
+      if (tasbihTotal > 0) {
+        completed.push(`التسبيح والاستغفار والحوقلة (${tasbihTotal.toLocaleString("en-US")})`);
+      } else {
+        missed.push("التسبيح والاستغفار والحوقلة");
+      }
+
+      if (Number(dayObj.salawatCount) > 0) {
+        completed.push(`الصلاة على النبي ﷺ (${Number(dayObj.salawatCount).toLocaleString("en-US")})`);
+      } else {
+        missed.push("الصلاة على النبي ﷺ");
+      }
+
+      if (Number(dayObj.nightPrayerRakats) > 0 || dayObj.witrDone) {
+        completed.push("قيام الليل / صلاة الوتر");
+      } else {
+        missed.push("قيام الليل وصلاة الوتر");
+      }
+
+      const plusTotal = Object.values(dayObj.dailyPlus || {}).reduce((a, b) => a + Number(b || 0), 0);
+      if (plusTotal > 0) {
+        completed.push("بند يوم ويوم (علم / قراءة / مهارة)");
+      } else {
+        missed.push("بند يوم ويوم (دين - حديث - كتاب - مهارة)");
+      }
+
+      if (dayObj.sleepWudu || dayObj.sleepSurahs || dayObj.sleepTasbih) {
+        completed.push("أذكار قبل النوم");
+      } else {
+        missed.push("أذكار قبل النوم");
+      }
+
+      if (dayObj.duaTimes || dayObj.duaSelfFamily || dayObj.duaUnseen) {
+        completed.push("الدعاء");
+      } else {
+        missed.push("الدعاء");
+      }
+
+      const totalCategories = 10;
+      const scorePercent = Math.round((completed.length / totalCategories) * 100);
+      return { completed, missed, scorePercent };
+    }
+
+    function getDaysInScope() {
+      if (state.reportScope === "week1") return [1, 2, 3, 4, 5, 6, 7];
+      if (state.reportScope === "week2") return [8, 9, 10, 11, 12, 13, 14];
+      if (state.reportScope === "week3") return [15, 16, 17, 18, 19, 20, 21];
+      if (state.reportScope === "week4") return [22, 23, 24, 25, 26, 27, 28, 29, 30];
+      return DAYS;
+    }
+
+    function computeReport() {
+      const scopeDays = getDaysInScope();
+      const summary = {
+        daysCount: scopeDays.length,
+        prayers: { fajr: 0, dhuhr: 0, asr: 0, maghrib: 0, isha: 0, rawatib: 0, jamaah: 0 },
+        quranPages: 0,
+        quranDays: 0,
+        adhkarMorningDays: 0,
+        adhkarEveningDays: 0,
+        duhaRakats: 0,
+        duhaDays: 0,
+        tasbih: { subhanallah: 0, alhamdulillah: 0, allahuakbar: 0, tahleel: 0, istighfar: 0, hawqala: 0 },
+        salawatTotal: 0,
+        salawatDays: 0,
+        nightRakats: 0,
+        witrDays: 0,
+        dailyPlus: { lesson: 0, hadith: 0, book: 0, skill: 0 },
+        sleepDays: 0,
+        duaDays: 0,
+        avgScore: 0,
+      };
+
+      let scoreSum = 0;
+
+      for (const d of scopeDays) {
+        const day = state.days[d];
+        const evalRes = evaluateDay(day);
+        scoreSum += evalRes.scorePercent;
+
+        for (const p of PRAYERS) {
+          const val = day.prayers[p.id];
+          if (val) summary.prayers[p.id] += 1;
+          if (val === "ج") summary.prayers.jamaah += 1;
+        }
+
+        const qPages = Number(day.quranPages || 0);
+        summary.quranPages += qPages;
+        if (qPages > 0 || day.quranMemorize) summary.quranDays += 1;
+
+        if (day.adhkarMorning) summary.adhkarMorningDays += 1;
+        if (day.adhkarEvening) summary.adhkarEveningDays += 1;
+
+        const duha = Number(day.duhaRakats || 0);
+        summary.duhaRakats += duha;
+        if (duha > 0) summary.duhaDays += 1;
+
+        for (const t of TASBIH_ITEMS) {
+          summary.tasbih[t.id] += Number(day.tasbih[t.id] || 0);
+        }
+
+        const sal = Number(day.salawatCount || 0);
+        summary.salawatTotal += sal;
+        if (sal > 0) summary.salawatDays += 1;
+
+        const nightR = Number(day.nightPrayerRakats || 0);
+        summary.nightRakats += nightR;
+        if (day.witrDone) summary.witrDays += 1;
+
+        for (const dp of DAILY_PLUS_ITEMS) {
+          summary.dailyPlus[dp.id] += Number(day.dailyPlus[dp.id] || 0);
+        }
+
+        if (day.sleepWudu || day.sleepSurahs || day.sleepTasbih) summary.sleepDays += 1;
+        if (day.duaTimes || day.duaSelfFamily || day.duaUnseen) summary.duaDays += 1;
+      }
+
+      summary.avgScore = scopeDays.length ? Math.round(scoreSum / scopeDays.length) : 0;
+      return summary;
+    }
+
+    function render() {
+      const root = document.getElementById("app");
+
+      if (state.loadingUser) {
+        root.innerHTML = `
+          <div class="bg-white border border-[#d6dec4] rounded-2xl p-8 text-center shadow-sm mt-8">
+            <p class="text-oliveDark font-bold text-lg">جاري التحقق من الحساب...</p>
+          </div>`;
+        return;
+      }
+
+      if (!state.user) {
+        root.innerHTML = `
+          <div class="bg-white border-2 border-[#c5cfad] rounded-3xl p-6 sm:p-8 text-center shadow-sm mt-6">
+            <div class="inline-block bg-oliveSoft text-oliveDark text-xs font-bold px-3 py-1 rounded-full mb-3">
+              متابعة شهرية • 30 يوماً
+            </div>
+            <h1 class="text-2xl sm:text-3xl font-extrabold text-oliveDark mb-2">
+              قائمة العبادات والأعمال اليومية
+            </h1>
+            <p class="text-sm text-gray-600 max-w-md mx-auto leading-relaxed mb-6">
+              سجّل عباداتك اليومية بسهولة من هاتفك، واحصل على ملخص آخر اليوم وتقارير أسبوعية وشهرية محفوظة على حسابك في جوجل من أي جهاز.
+            </p>
+            <button id="googleLoginBtn" class="w-full sm:w-auto inline-flex items-center justify-center gap-3 bg-oliveDark hover:bg-[#2d361c] text-white font-bold px-6 py-3.5 rounded-2xl shadow transition cursor-pointer">
+              <svg class="w-5 h-5 bg-white rounded-full p-0.5" viewBox="0 0 24 24">
+                <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"/>
+                <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"/>
+                <path fill="#FBBC05" d="M5.27 14.29c-.24-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"/>
+                <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"/>
+              </svg>
+              <span>تسجيل الدخول بحساب Google</span>
+            </button>
+            <p class="text-xs text-gray-500 mt-4">اللهم أعنا على ذكرك وشكرك وحسن عبادتك</p>
+          </div>`;
+        document.getElementById("googleLoginBtn").onclick = async () => {
+          try {
+            await signInWithPopup(auth, googleProvider);
+          } catch (e) {
+            showToast("تعذر تسجيل الدخول: " + (e.message || ""));
+          }
+        };
+        return;
+      }
+
+      const d = state.days[state.selectedDay];
+      const dayEval = evaluateDay(d);
+      const report = computeReport();
+      const tasbihDayTotal = TASBIH_ITEMS.reduce((s, item) => s + Number(d.tasbih[item.id] || 0), 0);
+
+      let bodyHtml = "";
+
+      if (state.activeTab === "log") {
+        bodyHtml = `
+          <div class="flex items-center gap-1.5 overflow-x-auto pb-2 mb-4">
+            ${DAYS.map((num) => {
+              const ev = evaluateDay(state.days[num]);
+              const active = num === state.selectedDay;
+              const badgeColor = ev.scorePercent >= 70 ? "bg-emerald-600" : ev.scorePercent >= 40 ? "bg-amber-500" : "bg-gray-300";
+              return `
+                <button data-day="${num}" class="day-btn shrink-0 w-11 py-1.5 rounded-xl border text-center transition cursor-pointer ${
+                  active
+                    ? "bg-oliveDark text-white border-oliveDark font-extrabold shadow"
+                    : "bg-white text-oliveDark border-[#d4ddc0] hover:bg-oliveSoft font-bold"
+                }">
+                  <div class="text-xs">${num}</div>
+                  <div class="w-1.5 h-1.5 rounded-full mx-auto mt-1 ${active ? "bg-amber-300" : badgeColor}"></div>
+                </button>`;
+            }).join("")}
+          </div>
+
+          <div class="space-y-4">
+            <!-- 1. الصلوات -->
+            <section class="bg-white border border-[#d6dec4] rounded-2xl p-4 shadow-sm">
+              <div class="flex items-center justify-between mb-3">
+                <h2 class="font-extrabold text-oliveDark text-base">1. الصلوات المفروضة والسنن</h2>
+                <span class="text-xs bg-oliveSoft text-oliveDark px-2.5 py-1 rounded-full font-bold">ج: جماعة | ✓: في وقتها | ق: قضاء</span>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                ${PRAYERS.map((p) => {
+                  const cur = d.prayers[p.id] || "";
+                  return `
+                    <div class="flex items-center justify-between bg-[#fafaf5] border border-[#e5ebd6] rounded-xl px-3 py-2">
+                      <span class="font-bold text-sm text-oliveDark">${p.label}</span>
+                      <div class="flex items-center gap-1">
+                        ${["ج", "✓", "ق"].map((code) => `
+                          <button data-prayer="${p.id}" data-val="${code}" class="prayer-btn w-8 h-8 rounded-lg text-xs font-extrabold border transition cursor-pointer ${
+                            cur === code ? "bg-oliveDark text-white border-oliveDark" : "bg-white text-gray-700 border-gray-200 hover:bg-oliveSoft"
+                          }">${code}</button>
+                        `).join("")}
+                        ${cur ? `<button data-prayer="${p.id}" data-val="" class="prayer-btn px-2 h-8 rounded-lg text-[11px] text-rose-600 hover:bg-rose-50 cursor-pointer">إلغاء</button>` : ""}
+                      </div>
+                    </div>`;
+                }).join("")}
+              </div>
+            </section>
+
+            <!-- 2. ورد القرآن -->
+            <section class="bg-white border border-[#d6dec4] rounded-2xl p-4 shadow-sm">
+              <div class="flex items-center justify-between mb-3">
+                <h2 class="font-extrabold text-oliveDark text-base">2. ورد القرآن</h2>
+                <span class="text-xs font-bold text-goldAccent">${Number(d.quranPages)} صفحة اليوم</span>
+              </div>
+              <div class="flex flex-wrap items-center gap-2 mb-3">
+                <button data-quran-add="2" class="quran-add-btn px-3 py-1.5 rounded-xl bg-oliveSoft hover:bg-[#dfe7cb] text-oliveDark text-xs font-bold cursor-pointer">+2 صفحة</button>
+                <button data-quran-add="4" class="quran-add-btn px-3 py-1.5 rounded-xl bg-oliveSoft hover:bg-[#dfe7cb] text-oliveDark text-xs font-bold cursor-pointer">+4 صفحات</button>
+                <button data-quran-add="10" class="quran-add-btn px-3 py-1.5 rounded-xl bg-oliveSoft hover:bg-[#dfe7cb] text-oliveDark text-xs font-bold cursor-pointer">+10 صفحات</button>
+                <input id="quranPagesInput" type="number" min="0" value="${Number(d.quranPages)}" class="w-24 border border-[#cbd5b8] rounded-xl px-2.5 py-1.5 text-sm font-bold text-center" />
+                <input id="quranSurahInput" type="text" placeholder="السورة / الموضع" value="${d.quranSurah || ""}" class="flex-1 min-w-[140px] border border-[#cbd5b8] rounded-xl px-3 py-1.5 text-sm" />
+              </div>
+              <div class="flex flex-wrap gap-3 text-xs font-bold">
+                <label class="inline-flex items-center gap-2 bg-[#fafaf5] border border-[#e5ebd6] px-3 py-2 rounded-xl cursor-pointer">
+                  <input id="quranMemChk" type="checkbox" ${d.quranMemorize ? "checked" : ""} class="w-4 h-4 accent-[#3f4a28]" />
+                  <span>ورد حفظ / مراجعة</span>
+                </label>
+                <label class="inline-flex items-center gap-2 bg-[#fafaf5] border border-[#e5ebd6] px-3 py-2 rounded-xl cursor-pointer">
+                  <input id="quranTadChk" type="checkbox" ${d.quranTadabbur ? "checked" : ""} class="w-4 h-4 accent-[#3f4a28]" />
+                  <span>تدبر / تفسير</span>
+                </label>
+              </div>
+            </section>
+
+            <!-- 3. أذكار الصباح والمساء -->
+            <section class="bg-white border border-[#d6dec4] rounded-2xl p-4 shadow-sm">
+              <h2 class="font-extrabold text-oliveDark text-base mb-3">3. أذكار الصباح والمساء</h2>
+              <div class="flex flex-wrap items-center gap-2.5">
+                <button id="toggleMorningBtn" class="px-4 py-2 rounded-xl border text-xs font-extrabold cursor-pointer ${
+                  d.adhkarMorning ? "bg-oliveDark text-white border-oliveDark" : "bg-[#fafaf5] text-oliveDark border-[#d6dec4]"
+                }">${d.adhkarMorning ? "✓ أذكار الصباح" : "أذكار الصباح"}</button>
+                <button id="toggleEveningBtn" class="px-4 py-2 rounded-xl border text-xs font-extrabold cursor-pointer ${
+                  d.adhkarEvening ? "bg-oliveDark text-white border-oliveDark" : "bg-[#fafaf5] text-oliveDark border-[#d6dec4]"
+                }">${d.adhkarEvening ? "✓ أذكار المساء" : "أذكار المساء"}</button>
+                <div class="flex items-center gap-1.5 bg-[#fafaf5] border border-[#e5ebd6] px-3 py-1.5 rounded-xl text-xs font-bold">
+                  <span>بعد الصلاة:</span>
+                  <button id="afterPrayerDec" class="w-6 h-6 rounded bg-white border font-bold cursor-pointer">-</button>
+                  <span class="px-1.5 text-oliveDark font-extrabold">${Number(d.adhkarAfterPrayerCount)}/5</span>
+                  <button id="afterPrayerInc" class="w-6 h-6 rounded bg-white border font-bold cursor-pointer">+</button>
+                </div>
+              </div>
+            </section>
+
+            <!-- 4. صلاة الضحى -->
+            <section class="bg-white border border-[#d6dec4] rounded-2xl p-4 shadow-sm">
+              <div class="flex items-center justify-between mb-3">
+                <h2 class="font-extrabold text-oliveDark text-base">4. صلاة الضحى</h2>
+                <span class="text-xs font-bold text-goldAccent">${Number(d.duhaRakats)} ركعات</span>
+              </div>
+              <div class="flex flex-wrap gap-2">
+                ${[0, 2, 4, 6, 8].map((r) => `
+                  <button data-duha="${r}" class="duha-btn px-3.5 py-1.5 rounded-xl border text-xs font-extrabold cursor-pointer ${
+                    Number(d.duhaRakats) === r ? "bg-oliveDark text-white border-oliveDark" : "bg-[#fafaf5] text-oliveDark border-[#d6dec4]"
+                  }">${r === 0 ? "لم تُصلَّ" : r + " ركعات"}</button>
+                `).join("")}
+              </div>
+            </section>
+
+            <!-- 5. التسبيح والاستغفار والحوقلة -->
+            <section class="bg-white border border-[#d6dec4] rounded-2xl p-4 shadow-sm">
+              <div class="flex items-center justify-between mb-3">
+                <h2 class="font-extrabold text-oliveDark text-base">5. التسبيح والاستغفار والحوقلة</h2>
+                <span class="text-xs font-extrabold bg-oliveSoft text-oliveDark px-2.5 py-1 rounded-full">مجموع اليوم: ${tasbihDayTotal.toLocaleString("en-US")}</span>
+              </div>
+              <div class="space-y-2.5">
+                ${TASBIH_ITEMS.map((item) => {
+                  const val = Number(d.tasbih[item.id] || 0);
+                  return `
+                    <div class="flex flex-wrap items-center justify-between gap-2 bg-[#fafaf5] border border-[#e5ebd6] rounded-xl px-3 py-2">
+                      <span class="text-xs sm:text-sm font-bold text-oliveDark">${item.label}</span>
+                      <div class="flex items-center gap-1.5">
+                        <button data-tasbih="${item.id}" data-delta="${item.step}" class="tasbih-btn px-2.5 py-1 rounded-lg bg-oliveDark text-white text-xs font-extrabold cursor-pointer">+${item.step}</button>
+                        <button data-tasbih="${item.id}" data-delta="33" class="tasbih-btn px-2 py-1 rounded-lg bg-oliveSoft text-oliveDark text-xs font-bold cursor-pointer">+33</button>
+                        <input data-tasbih-input="${item.id}" type="number" min="0" value="${val}" class="tasbih-input w-20 border border-[#cbd5b8] rounded-lg px-2 py-1 text-xs font-extrabold text-center bg-white" />
+                      </div>
+                    </div>`;
+                }).join("")}
+              </div>
+            </section>
+
+            <!-- 6. الصلاة على النبي -->
+            <section class="bg-white border border-[#d6dec4] rounded-2xl p-4 shadow-sm">
+              <div class="flex items-center justify-between mb-3">
+                <h2 class="font-extrabold text-oliveDark text-base">6. الصلاة على النبي ﷺ</h2>
+                <span class="text-xs font-extrabold text-goldAccent">${Number(d.salawatCount).toLocaleString("en-US")} مرة</span>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <button data-salawat="100" class="salawat-btn px-3 py-1.5 rounded-xl bg-oliveDark text-white text-xs font-extrabold cursor-pointer">+100</button>
+                <button data-salawat="300" class="salawat-btn px-3 py-1.5 rounded-xl bg-oliveSoft text-oliveDark text-xs font-bold cursor-pointer">+300</button>
+                <button data-salawat="1000" class="salawat-btn px-3 py-1.5 rounded-xl bg-oliveSoft text-oliveDark text-xs font-bold cursor-pointer">+1000</button>
+                <input id="salawatInput" type="number" min="0" value="${Number(d.salawatCount)}" class="w-24 border border-[#cbd5b8] rounded-xl px-2.5 py-1.5 text-xs font-extrabold text-center" />
+                <button id="salawatReset" class="px-2.5 py-1.5 rounded-xl text-xs text-rose-600 hover:bg-rose-50 cursor-pointer">تصفير</button>
+              </div>
+            </section>
+
+            <!-- 7. قيام الليل وصلاة الوتر -->
+            <section class="bg-white border border-[#d6dec4] rounded-2xl p-4 shadow-sm">
+              <h2 class="font-extrabold text-oliveDark text-base mb-3">7. قيام الليل وصلاة الوتر</h2>
+              <div class="flex flex-wrap items-center gap-2.5">
+                <div class="flex items-center gap-1.5 bg-[#fafaf5] border border-[#e5ebd6] px-3 py-1.5 rounded-xl text-xs font-bold">
+                  <span>ركعات القيام:</span>
+                  <button id="nightDec" class="w-6 h-6 rounded bg-white border font-bold cursor-pointer">-</button>
+                  <span class="px-1.5 font-extrabold text-oliveDark">${Number(d.nightPrayerRakats)}</span>
+                  <button id="nightInc" class="w-6 h-6 rounded bg-white border font-bold cursor-pointer">+</button>
+                </div>
+                <button id="witrBtn" class="px-3.5 py-2 rounded-xl border text-xs font-extrabold cursor-pointer ${
+                  d.witrDone ? "bg-oliveDark text-white border-oliveDark" : "bg-[#fafaf5] text-oliveDark border-[#d6dec4]"
+                }">${d.witrDone ? "✓ صلاة الوتر" : "صلاة الوتر"}</button>
+                <button id="saharBtn" class="px-3.5 py-2 rounded-xl border text-xs font-extrabold cursor-pointer ${
+                  d.saharIstighfar ? "bg-oliveDark text-white border-oliveDark" : "bg-[#fafaf5] text-oliveDark border-[#d6dec4]"
+                }">${d.saharIstighfar ? "✓ استغفار الأسحار" : "استغفار الأسحار"}</button>
+              </div>
+            </section>
+
+            <!-- 8. يوم ويوم -->
+            <section class="bg-white border border-[#d6dec4] rounded-2xl p-4 shadow-sm">
+              <h2 class="font-extrabold text-oliveDark text-base mb-3">8. يوم ويوم (دين - حديث - قراءة كتاب - مهارة)</h2>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                ${DAILY_PLUS_ITEMS.map((dp) => {
+                  const v = Number(d.dailyPlus[dp.id] || 0);
+                  return `
+                    <div class="flex items-center justify-between bg-[#fafaf5] border border-[#e5ebd6] rounded-xl px-3 py-2">
+                      <span class="text-xs font-bold text-oliveDark">${dp.label}</span>
+                      <div class="flex items-center gap-1.5">
+                        <button data-plus="${dp.id}" data-delta="${dp.step}" class="plus-btn px-2 py-1 rounded-lg bg-oliveSoft text-oliveDark text-xs font-extrabold cursor-pointer">+${dp.step}</button>
+                        <input data-plus-input="${dp.id}" type="number" min="0" value="${v}" class="plus-input w-16 border border-[#cbd5b8] rounded-lg px-1.5 py-1 text-xs font-extrabold text-center bg-white" />
+                      </div>
+                    </div>`;
+                }).join("")}
+              </div>
+            </section>
+
+            <!-- 9. أذكار قبل النوم -->
+            <section class="bg-white border border-[#d6dec4] rounded-2xl p-4 shadow-sm">
+              <h2 class="font-extrabold text-oliveDark text-base mb-3">9. أذكار قبل النوم</h2>
+              <div class="flex flex-wrap gap-2">
+                <button id="sleepWuduBtn" class="px-3.5 py-2 rounded-xl border text-xs font-extrabold cursor-pointer ${
+                  d.sleepWudu ? "bg-oliveDark text-white border-oliveDark" : "bg-[#fafaf5] text-oliveDark border-[#d6dec4]"
+                }">${d.sleepWudu ? "✓ الوضوء" : "الوضوء"}</button>
+                <button id="sleepSurahsBtn" class="px-3.5 py-2 rounded-xl border text-xs font-extrabold cursor-pointer ${
+                  d.sleepSurahs ? "bg-oliveDark text-white border-oliveDark" : "bg-[#fafaf5] text-oliveDark border-[#d6dec4]"
+                }">${d.sleepSurahs ? "✓ السور وآية الكرسي" : "السور وآية الكرسي"}</button>
+                <button id="sleepTasbihBtn" class="px-3.5 py-2 rounded-xl border text-xs font-extrabold cursor-pointer ${
+                  d.sleepTasbih ? "bg-oliveDark text-white border-oliveDark" : "bg-[#fafaf5] text-oliveDark border-[#d6dec4]"
+                }">${d.sleepTasbih ? "✓ تسبيح النوم (33-33-34)" : "تسبيح النوم (33-33-34)"}</button>
+              </div>
+            </section>
+
+            <!-- 10. الدعاء -->
+            <section class="bg-white border border-[#d6dec4] rounded-2xl p-4 shadow-sm">
+              <h2 class="font-extrabold text-oliveDark text-base mb-3">10. الدعاء</h2>
+              <div class="flex flex-wrap gap-2">
+                <button id="duaTimesBtn" class="px-3.5 py-2 rounded-xl border text-xs font-extrabold cursor-pointer ${
+                  d.duaTimes ? "bg-oliveDark text-white border-oliveDark" : "bg-[#fafaf5] text-oliveDark border-[#d6dec4]"
+                }">${d.duaTimes ? "✓ أوقات الإجابة" : "أوقات الإجابة"}</button>
+                <button id="duaSelfBtn" class="px-3.5 py-2 rounded-xl border text-xs font-extrabold cursor-pointer ${
+                  d.duaSelfFamily ? "bg-oliveDark text-white border-oliveDark" : "bg-[#fafaf5] text-oliveDark border-[#d6dec4]"
+                }">${d.duaSelfFamily ? "✓ لنفسي وأهلي" : "لنفسي وأهلي"}</button>
+                <button id="duaUnseenBtn" class="px-3.5 py-2 rounded-xl border text-xs font-extrabold cursor-pointer ${
+                  d.duaUnseen ? "bg-oliveDark text-white border-oliveDark" : "bg-[#fafaf5] text-oliveDark border-[#d6dec4]"
+                }">${d.duaUnseen ? "✓ بظهر الغيب" : "بظهر الغيب"}</button>
+              </div>
+            </section>
+          </div>`;
+      } else if (state.activeTab === "summary") {
+        bodyHtml = `
+          <div class="bg-white border border-[#d6dec4] rounded-2xl p-5 shadow-sm space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[#eef1e6] pb-3">
+              <div>
+                <h2 class="text-lg font-extrabold text-oliveDark">ملخص اليوم (${state.selectedDay})</h2>
+                <p class="text-xs text-gray-500">تقييم الإنجاز ونقاط التقصير في هذا اليوم</p>
+              </div>
+              <div class="text-left">
+                <div class="text-2xl font-extrabold text-oliveDark">${dayEval.scorePercent}%</div>
+                <div class="text-[11px] text-gray-500">${dayEval.completed.length} من 10 بنود</div>
+              </div>
+            </div>
+
+            <div class="w-full bg-oliveSoft h-3 rounded-full overflow-hidden">
+              <div class="bg-oliveDark h-full transition-all" style="width: ${dayEval.scorePercent}%"></div>
+            </div>
+
+            <div>
+              <h3 class="text-sm font-extrabold text-emerald-800 mb-2">ما أتممته اليوم بحمد الله:</h3>
+              ${
+                dayEval.completed.length
+                  ? `<ul class="space-y-1.5 text-xs sm:text-sm">${dayEval.completed.map((c) => `<li class="bg-emerald-50 border border-emerald-200 text-emerald-900 px-3 py-2 rounded-xl font-bold">✓ ${c}</li>`).join("")}</ul>`
+                  : `<p class="text-xs text-gray-500">لم يتم تسجيل بنود مكتملة بعد لهذا اليوم.</p>`
+              }
+            </div>
+
+            <div>
+              <h3 class="text-sm font-extrabold text-amber-800 mb-2">نقاط التقصير / ما لم يكتمل بعد:</h3>
+              ${
+                dayEval.missed.length
+                  ? `<ul class="space-y-1.5 text-xs sm:text-sm">${dayEval.missed.map((m) => `<li class="bg-amber-50 border border-amber-200 text-amber-950 px-3 py-2 rounded-xl font-bold">• ${m}</li>`).join("")}</ul>`
+                  : `<p class="text-xs text-emerald-700 font-bold">ما شاء الله، أتممت جميع البنود العشرة اليوم!</p>`
+              }
+            </div>
+          </div>`;
+      } else {
+        bodyHtml = `
+          <div class="space-y-4">
+            <div class="flex flex-wrap gap-1.5 bg-white border border-[#d6dec4] p-2 rounded-2xl">
+              ${[
+                ["month", "إجمالي الشهر (30 يوم)"],
+                ["week1", "الأسبوع 1 (1-7)"],
+                ["week2", "الأسبوع 2 (8-14)"],
+                ["week3", "الأسبوع 3 (15-21)"],
+                ["week4", "الأسبوع 4 (22-30)"],
+              ].map(([key, label]) => `
+                <button data-scope="${key}" class="scope-btn px-3 py-1.5 rounded-xl text-xs font-extrabold cursor-pointer ${
+                  state.reportScope === key ? "bg-oliveDark text-white" : "bg-oliveSoft text-oliveDark"
+                }">${label}</button>
+              `).join("")}
+            </div>
+
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <div class="bg-white border border-[#d6dec4] rounded-2xl p-3.5 text-center">
+                <div class="text-xs text-gray-500 font-bold">متوسط الالتزام</div>
+                <div class="text-xl font-extrabold text-oliveDark mt-1">${report.avgScore}%</div>
+              </div>
+              <div class="bg-white border border-[#d6dec4] rounded-2xl p-3.5 text-center">
+                <div class="text-xs text-gray-500 font-bold">صفحات القرآن</div>
+                <div class="text-xl font-extrabold text-oliveDark mt-1">${report.quranPages.toLocaleString("en-US")}</div>
+              </div>
+              <div class="bg-white border border-[#d6dec4] rounded-2xl p-3.5 text-center">
+                <div class="text-xs text-gray-500 font-bold">الصلاة على النبي ﷺ</div>
+                <div class="text-xl font-extrabold text-oliveDark mt-1">${report.salawatTotal.toLocaleString("en-US")}</div>
+              </div>
+              <div class="bg-white border border-[#d6dec4] rounded-2xl p-3.5 text-center">
+                <div class="text-xs text-gray-500 font-bold">ركعات الضحى</div>
+                <div class="text-xl font-extrabold text-oliveDark mt-1">${report.duhaRakats.toLocaleString("en-US")}</div>
+              </div>
+            </div>
+
+            <div class="bg-white border border-[#d6dec4] rounded-2xl p-4 shadow-sm">
+              <h3 class="font-extrabold text-oliveDark text-sm mb-3">إجمالي التسبيح والاستغفار والحوقلة (${report.daysCount} أيام)</h3>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                ${TASBIH_ITEMS.map((t) => `
+                  <div class="flex items-center justify-between bg-[#fafaf5] border border-[#e5ebd6] rounded-xl px-3 py-2">
+                    <span class="font-bold text-oliveDark">${t.label}</span>
+                    <span class="font-extrabold text-goldAccent">${Number(report.tasbih[t.id]).toLocaleString("en-US")}</span>
+                  </div>
+                `).join("")}
+              </div>
+            </div>
+
+            <div class="bg-white border border-[#d6dec4] rounded-2xl p-4 shadow-sm">
+              <h3 class="font-extrabold text-oliveDark text-sm mb-3">أداء الصلوات خلال الفترة</h3>
+              <div class="grid grid-cols-3 sm:grid-cols-6 gap-2 text-center text-xs">
+                ${PRAYERS.map((p) => `
+                  <div class="bg-[#fafaf5] border border-[#e5ebd6] rounded-xl p-2.5">
+                    <div class="font-bold text-gray-600">${p.label}</div>
+                    <div class="font-extrabold text-oliveDark text-base mt-0.5">${report.prayers[p.id]} / ${report.daysCount}</div>
+                  </div>
+                `).join("")}
+              </div>
+            </div>
+
+            <div class="bg-white border border-[#d6dec4] rounded-2xl p-4 shadow-sm">
+              <h3 class="font-extrabold text-oliveDark text-sm mb-3">متابعة يوم ويوم والقيام والأذكار</h3>
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                <div class="bg-[#fafaf5] border border-[#e5ebd6] rounded-xl p-2.5">
+                  <div class="text-gray-500 font-bold">أذكار الصباح</div>
+                  <div class="font-extrabold text-oliveDark text-sm mt-0.5">${report.adhkarMorningDays} يوم</div>
+                </div>
+                <div class="bg-[#fafaf5] border border-[#e5ebd6] rounded-xl p-2.5">
+                  <div class="text-gray-500 font-bold">أذكار المساء</div>
+                  <div class="font-extrabold text-oliveDark text-sm mt-0.5">${report.adhkarEveningDays} يوم</div>
+                </div>
+                <div class="bg-[#fafaf5] border border-[#e5ebd6] rounded-xl p-2.5">
+                  <div class="text-gray-500 font-bold">ركعات القيام</div>
+                  <div class="font-extrabold text-oliveDark text-sm mt-0.5">${report.nightRakats} ركعة</div>
+                </div>
+                <div class="bg-[#fafaf5] border border-[#e5ebd6] rounded-xl p-2.5">
+                  <div class="text-gray-500 font-bold">قراءة الكتب</div>
+                  <div class="font-extrabold text-oliveDark text-sm mt-0.5">${report.dailyPlus.book} صفحة</div>
+                </div>
+              </div>
+            </div>
+          </div>`;
+      }
+
+      root.innerHTML = `
+        <header class="bg-white border-2 border-[#c5cfad] rounded-3xl p-4 shadow-sm mb-4">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <div>
+              <h1 class="text-lg sm:text-xl font-extrabold text-oliveDark">قائمة العبادات والأعمال اليومية</h1>
+              <p class="text-xs text-gray-600">مرحباً ${state.user.displayName || "بك"} • <span class="font-bold text-oliveMid">${state.savingStatus || "جاهز"}</span></p>
+            </div>
+            <div class="flex items-center gap-2">
+              <button id="shareAppBtn" class="px-3 py-1.5 rounded-xl bg-oliveSoft hover:bg-[#dfe7cb] text-oliveDark text-xs font-extrabold cursor-pointer">مشاركة الرابط</button>
+              <button id="logoutBtn" class="px-3 py-1.5 rounded-xl border border-gray-200 text-gray-600 hover:bg-gray-50 text-xs font-bold cursor-pointer">خروج</button>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2 mb-3">
+            <label class="text-xs font-bold text-oliveDark">الشهر:</label>
+            <input id="monthInput" type="text" value="${state.monthName}" class="border border-[#cbd5b8] rounded-xl px-3 py-1 text-xs font-bold text-oliveDark bg-[#fafaf5]" />
+          </div>
+
+          <nav class="grid grid-cols-3 gap-1.5 bg-oliveSoft p-1 rounded-2xl">
+            <button data-tab="log" class="tab-btn py-2 rounded-xl text-xs font-extrabold cursor-pointer ${state.activeTab === "log" ? "bg-oliveDark text-white shadow" : "text-oliveDark"}">التسجيل اليومي</button>
+            <button data-tab="summary" class="tab-btn py-2 rounded-xl text-xs font-extrabold cursor-pointer ${state.activeTab === "summary" ? "bg-oliveDark text-white shadow" : "text-oliveDark"}">ملخص اليوم</button>
+            <button data-tab="reports" class="tab-btn py-2 rounded-xl text-xs font-extrabold cursor-pointer ${state.activeTab === "reports" ? "bg-oliveDark text-white shadow" : "text-oliveDark"}">التقارير والإجمالي</button>
+          </nav>
+        </header>
+
+        ${bodyHtml}
+
+        ${state.toast ? `
+          <div class="fixed bottom-4 left-1/2 -translate-x-1/2 bg-oliveDark text-white text-xs font-bold px-4 py-2.5 rounded-2xl shadow-lg z-50">
+            ${state.toast}
+          </div>` : ""}
+      `;
+
+      document.getElementById("logoutBtn").onclick = () => signOut(auth);
+      document.getElementById("shareAppBtn").onclick = async () => {
+        const shareText = `متابعة العبادات والأعمال اليومية (30 يوماً): ${window.location.href}`;
+        if (navigator.share) {
+          try { await navigator.share({ title: "متابعة العبادات اليومية", text: shareText, url: window.location.href }); } catch (_) {}
+        } else if (navigator.clipboard) {
+          await navigator.clipboard.writeText(window.location.href);
+          showToast("تم نسخ رابط الموقع");
+        }
+      };
+
+      const monthInput = document.getElementById("monthInput");
+      monthInput.onchange = async (e) => {
+        state.monthName = e.target.value;
+        await loadUserMonthData();
+      };
+
+      document.querySelectorAll(".tab-btn").forEach((btn) => {
+        btn.onclick = () => {
+          state.activeTab = btn.dataset.tab;
+          render();
+        };
+      });
+
+      document.querySelectorAll(".day-btn").forEach((btn) => {
+        btn.onclick = () => {
+          state.selectedDay = Number(btn.dataset.day);
+          render();
+        };
+      });
+
+      document.querySelectorAll(".prayer-btn").forEach((btn) => {
+        btn.onclick = () => {
+          state.days[state.selectedDay].prayers[btn.dataset.prayer] = btn.dataset.val;
+          scheduleSave();
+          render();
+        };
+      });
+
+      document.querySelectorAll(".quran-add-btn").forEach((btn) => {
+        btn.onclick = () => {
+          state.days[state.selectedDay].quranPages = Number(state.days[state.selectedDay].quranPages || 0) + Number(btn.dataset.quranAdd);
+          scheduleSave();
+          render();
+        };
+      });
+
+      const quranPagesInput = document.getElementById("quranPagesInput");
+      if (quranPagesInput) {
+        quranPagesInput.onchange = (e) => {
+          state.days[state.selectedDay].quranPages = Math.max(0, Number(e.target.value || 0));
+          scheduleSave();
+          render();
+        };
+      }
+
+      const quranSurahInput = document.getElementById("quranSurahInput");
+      if (quranSurahInput) {
+        quranSurahInput.onchange = (e) => {
+          state.days[state.selectedDay].quranSurah = e.target.value;
+          scheduleSave();
+        };
+      }
+
+      const quranMemChk = document.getElementById("quranMemChk");
+      if (quranMemChk) quranMemChk.onchange = (e) => { state.days[state.selectedDay].quranMemorize = e.target.checked; scheduleSave(); render(); };
+
+      const quranTadChk = document.getElementById("quranTadChk");
+      if (quranTadChk) quranTadChk.onchange = (e) => { state.days[state.selectedDay].quranTadabbur = e.target.checked; scheduleSave(); render(); };
+
+      const toggleMorningBtn = document.getElementById("toggleMorningBtn");
+      if (toggleMorningBtn) toggleMorningBtn.onclick = () => { state.days[state.selectedDay].adhkarMorning = !state.days[state.selectedDay].adhkarMorning; scheduleSave(); render(); };
+
+      const toggleEveningBtn = document.getElementById("toggleEveningBtn");
+      if (toggleEveningBtn) toggleEveningBtn.onclick = () => { state.days[state.selectedDay].adhkarEvening = !state.days[state.selectedDay].adhkarEvening; scheduleSave(); render(); };
+
+      const afterPrayerDec = document.getElementById("afterPrayerDec");
+      if (afterPrayerDec) afterPrayerDec.onclick = () => { state.days[state.selectedDay].adhkarAfterPrayerCount = Math.max(0, Number(state.days[state.selectedDay].adhkarAfterPrayerCount || 0) - 1); scheduleSave(); render(); };
+
+      const afterPrayerInc = document.getElementById("afterPrayerInc");
+      if (afterPrayerInc) afterPrayerInc.onclick = () => { state.days[state.selectedDay].adhkarAfterPrayerCount = Math.min(5, Number(state.days[state.selectedDay].adhkarAfterPrayerCount || 0) + 1); scheduleSave(); render(); };
+
+      document.querySelectorAll(".duha-btn").forEach((btn) => {
+        btn.onclick = () => {
+          state.days[state.selectedDay].duhaRakats = Number(btn.dataset.duha);
+          scheduleSave();
+          render();
+        };
+      });
+
+      document.querySelectorAll(".tasbih-btn").forEach((btn) => {
+        btn.onclick = () => {
+          const id = btn.dataset.tasbih;
+          const delta = Number(btn.dataset.delta);
+          state.days[state.selectedDay].tasbih[id] = Number(state.days[state.selectedDay].tasbih[id] || 0) + delta;
+          scheduleSave();
+          render();
+        };
+      });
+
+      document.querySelectorAll(".tasbih-input").forEach((inp) => {
+        inp.onchange = (e) => {
+          state.days[state.selectedDay].tasbih[inp.dataset.tasbihInput] = Math.max(0, Number(e.target.value || 0));
+          scheduleSave();
+          render();
+        };
+      });
+
+      document.querySelectorAll(".salawat-btn").forEach((btn) => {
+        btn.onclick = () => {
+          state.days[state.selectedDay].salawatCount = Number(state.days[state.selectedDay].salawatCount || 0) + Number(btn.dataset.salawat);
+          scheduleSave();
+          render();
+        };
+      });
+
+      const salawatInput = document.getElementById("salawatInput");
+      if (salawatInput) salawatInput.onchange = (e) => { state.days[state.selectedDay].salawatCount = Math.max(0, Number(e.target.value || 0)); scheduleSave(); render(); };
+
+      const salawatReset = document.getElementById("salawatReset");
+      if (salawatReset) salawatReset.onclick = () => { state.days[state.selectedDay].salawatCount = 0; scheduleSave(); render(); };
+
+      const nightDec = document.getElementById("nightDec");
+      if (nightDec) nightDec.onclick = () => { state.days[state.selectedDay].nightPrayerRakats = Math.max(0, Number(state.days[state.selectedDay].nightPrayerRakats || 0) - 2); scheduleSave(); render(); };
+
+      const nightInc = document.getElementById("nightInc");
+      if (nightInc) nightInc.onclick = () => { state.days[state.selectedDay].nightPrayerRakats = Number(state.days[state.selectedDay].nightPrayerRakats || 0) + 2; scheduleSave(); render(); };
+
+      const witrBtn = document.getElementById("witrBtn");
+      if (witrBtn) witrBtn.onclick = () => { state.days[state.selectedDay].witrDone = !state.days[state.selectedDay].witrDone; scheduleSave(); render(); };
+
+      const saharBtn = document.getElementById("saharBtn");
+      if (saharBtn) saharBtn.onclick = () => { state.days[state.selectedDay].saharIstighfar = !state.days[state.selectedDay].saharIstighfar; scheduleSave(); render(); };
+
+      document.querySelectorAll(".plus-btn").forEach((btn) => {
+        btn.onclick = () => {
+          const id = btn.dataset.plus;
+          state.days[state.selectedDay].dailyPlus[id] = Number(state.days[state.selectedDay].dailyPlus[id] || 0) + Number(btn.dataset.delta);
+          scheduleSave();
+          render();
+        };
+      });
+
+      document.querySelectorAll(".plus-input").forEach((inp) => {
+        inp.onchange = (e) => {
+          state.days[state.selectedDay].dailyPlus[inp.dataset.plusInput] = Math.max(0, Number(e.target.value || 0));
+          scheduleSave();
+          render();
+        };
+      });
+
+      const sleepWuduBtn = document.getElementById("sleepWuduBtn");
+      if (sleepWuduBtn) sleepWuduBtn.onclick = () => { state.days[state.selectedDay].sleepWudu = !state.days[state.selectedDay].sleepWudu; scheduleSave(); render(); };
+
+      const sleepSurahsBtn = document.getElementById("sleepSurahsBtn");
+      if (sleepSurahsBtn) sleepSurahsBtn.onclick = () => { state.days[state.selectedDay].sleepSurahs = !state.days[state.selectedDay].sleepSurahs; scheduleSave(); render(); };
+
+      const sleepTasbihBtn = document.getElementById("sleepTasbihBtn");
+      if (sleepTasbihBtn) sleepTasbihBtn.onclick = () => { state.days[state.selectedDay].sleepTasbih = !state.days[state.selectedDay].sleepTasbih; scheduleSave(); render(); };
+
+      const duaTimesBtn = document.getElementById("duaTimesBtn");
+      if (duaTimesBtn) duaTimesBtn.onclick = () => { state.days[state.selectedDay].duaTimes = !state.days[state.selectedDay].duaTimes; scheduleSave(); render(); };
+
+      const duaSelfBtn = document.getElementById("duaSelfBtn");
+      if (duaSelfBtn) duaSelfBtn.onclick = () => { state.days[state.selectedDay].duaSelfFamily = !state.days[state.selectedDay].duaSelfFamily; scheduleSave(); render(); };
+
+      const duaUnseenBtn = document.getElementById("duaUnseenBtn");
+      if (duaUnseenBtn) duaUnseenBtn.onclick = () => { state.days[state.selectedDay].duaUnseen = !state.days[state.selectedDay].duaUnseen; scheduleSave(); render(); };
+
+      document.querySelectorAll(".scope-btn").forEach((btn) => {
+        btn.onclick = () => {
+          state.reportScope = btn.dataset.scope;
+          render();
+        };
+      });
+    }
+
+    onAuthStateChanged(auth, async (user) => {
+      state.user = user;
+      state.loadingUser = false;
+      if (user) {
+        await loadUserMonthData();
+      } else {
+        render();
+      }
+    });
+  </script>
+</body>
+</html>
