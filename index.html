@@ -91,6 +91,27 @@
       { id: "skill", label: "تعلّم مهارة (بالدقائق)", step: 20 },
     ];
 
+    function getTodayInfo() {
+      const now = new Date();
+      const year = now.getFullYear();
+      const monthIdx = now.getMonth(); // 0-11
+      const dayOfMonth = now.getDate();
+      const monthKey = `${year}-${String(monthIdx + 1).padStart(2, "0")}`;
+      const monthLabel = now.toLocaleDateString("ar-EG", { month: "long", year: "numeric" });
+      const selectedDay = Math.min(30, Math.max(1, dayOfMonth));
+      return { now, year, monthIdx, dayOfMonth, monthKey, monthLabel, selectedDay };
+    }
+
+    function formatDateForDay(dayNumber, baseDate = new Date()) {
+      const target = new Date(baseDate.getFullYear(), baseDate.getMonth(), dayNumber);
+      return target.toLocaleDateString("ar-EG", {
+        weekday: "long",
+        day: "numeric",
+        month: "long",
+        year: "numeric",
+      });
+    }
+
     function createEmptyMonthData() {
       const days = {};
       for (let d = 1; d <= 30; d++) {
@@ -129,13 +150,16 @@
       return days;
     }
 
+    const todayInfo = getTodayInfo();
+
     const state = {
       user: null,
       loadingUser: true,
       savingStatus: "",
-      monthName: new Date().toLocaleDateString("ar-EG", { month: "long", year: "numeric" }),
+      monthKey: todayInfo.monthKey,
+      monthLabel: todayInfo.monthLabel,
       activeTab: "log", // log | summary | reports
-      selectedDay: Math.min(30, Math.max(1, new Date().getDate())),
+      selectedDay: todayInfo.selectedDay,
       reportScope: "month", // month | week1 | week2 | week3 | week4
       days: createEmptyMonthData(),
       toast: "",
@@ -152,12 +176,8 @@
       }, 2500);
     }
 
-    function getDocRef(uid, monthKey) {
-      return doc(db, "users", uid, "months", monthKey);
-    }
-
-    function getMonthKey() {
-      return state.monthName.trim().replace(/\s+/g, "_") || "default_month";
+    function getDocRef(uid, mKey) {
+      return doc(db, "users", uid, "months", mKey);
     }
 
     async function loadUserMonthData() {
@@ -165,7 +185,7 @@
       state.savingStatus = "جاري تحميل السجل...";
       render();
       try {
-        const ref = getDocRef(state.user.uid, getMonthKey());
+        const ref = getDocRef(state.user.uid, state.monthKey);
         const snap = await getDoc(ref);
         const fresh = createEmptyMonthData();
         if (snap.exists() && snap.data().days) {
@@ -181,7 +201,7 @@
           }
         }
         state.days = fresh;
-        state.savingStatus = "تم الحفظ سحابياً ✓";
+        state.savingStatus = "محفوظ على حسابك ✓";
       } catch (err) {
         console.error(err);
         state.savingStatus = "تعذر المزامنة - تحقق من قواعد Firestore";
@@ -197,9 +217,10 @@
       clearTimeout(saveTimer);
       saveTimer = setTimeout(async () => {
         try {
-          const ref = getDocRef(state.user.uid, getMonthKey());
+          const ref = getDocRef(state.user.uid, state.monthKey);
           await setDoc(ref, {
-            monthName: state.monthName,
+            monthKey: state.monthKey,
+            monthLabel: state.monthLabel,
             userName: state.user.displayName || "",
             email: state.user.email || "",
             updatedAt: new Date().toISOString(),
@@ -372,6 +393,7 @@
 
     function render() {
       const root = document.getElementById("app");
+      const freshToday = getTodayInfo();
 
       if (state.loadingUser) {
         root.innerHTML = `
@@ -385,7 +407,7 @@
         root.innerHTML = `
           <div class="bg-white border-2 border-[#c5cfad] rounded-3xl p-6 sm:p-8 text-center shadow-sm mt-6">
             <div class="inline-block bg-oliveSoft text-oliveDark text-xs font-bold px-3 py-1 rounded-full mb-3">
-              متابعة شهرية • 30 يوماً
+              متابعة شهرية • 30 يوماً • ${freshToday.monthLabel}
             </div>
             <h1 class="text-2xl sm:text-3xl font-extrabold text-oliveDark mb-2">
               قائمة العبادات والأعمال اليومية
@@ -418,20 +440,34 @@
       const dayEval = evaluateDay(d);
       const report = computeReport();
       const tasbihDayTotal = TASBIH_ITEMS.reduce((s, item) => s + Number(d.tasbih[item.id] || 0), 0);
+      const selectedDateText = formatDateForDay(state.selectedDay, freshToday.now);
+      const isTodaySelected = state.selectedDay === freshToday.selectedDay && state.monthKey === freshToday.monthKey;
 
       let bodyHtml = "";
 
       if (state.activeTab === "log") {
         bodyHtml = `
+          <div class="bg-white border border-[#d6dec4] rounded-2xl px-4 py-2.5 mb-3 flex flex-wrap items-center justify-between gap-2 shadow-sm">
+            <div class="text-xs sm:text-sm font-extrabold text-oliveDark">
+              التاريخ المحدد: <span class="text-goldAccent">${selectedDateText}</span>
+            </div>
+            <div class="flex items-center gap-2">
+              ${!isTodaySelected ? `<button id="jumpTodayBtn" class="px-2.5 py-1 rounded-lg bg-oliveSoft hover:bg-[#dfe7cb] text-oliveDark text-xs font-extrabold cursor-pointer">العودة لتاريخ اليوم (${freshToday.selectedDay})</button>` : `<span class="text-[11px] bg-emerald-50 text-emerald-800 border border-emerald-200 px-2.5 py-0.5 rounded-full font-bold">تاريخ اليوم تلقائياً</span>`}
+            </div>
+          </div>
+
           <div class="flex items-center gap-1.5 overflow-x-auto pb-2 mb-4">
             ${DAYS.map((num) => {
               const ev = evaluateDay(state.days[num]);
               const active = num === state.selectedDay;
+              const isActualToday = num === freshToday.selectedDay && state.monthKey === freshToday.monthKey;
               const badgeColor = ev.scorePercent >= 70 ? "bg-emerald-600" : ev.scorePercent >= 40 ? "bg-amber-500" : "bg-gray-300";
               return `
                 <button data-day="${num}" class="day-btn shrink-0 w-11 py-1.5 rounded-xl border text-center transition cursor-pointer ${
                   active
                     ? "bg-oliveDark text-white border-oliveDark font-extrabold shadow"
+                    : isActualToday
+                    ? "bg-oliveSoft text-oliveDark border-oliveDark font-extrabold"
                     : "bg-white text-oliveDark border-[#d4ddc0] hover:bg-oliveSoft font-bold"
                 }">
                   <div class="text-xs">${num}</div>
@@ -637,7 +673,7 @@
             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[#eef1e6] pb-3">
               <div>
                 <h2 class="text-lg font-extrabold text-oliveDark">ملخص اليوم (${state.selectedDay})</h2>
-                <p class="text-xs text-gray-500">تقييم الإنجاز ونقاط التقصير في هذا اليوم</p>
+                <p class="text-xs text-gray-500">${selectedDateText}</p>
               </div>
               <div class="text-left">
                 <div class="text-2xl font-extrabold text-oliveDark">${dayEval.scorePercent}%</div>
@@ -764,9 +800,9 @@
             </div>
           </div>
 
-          <div class="flex flex-wrap items-center gap-2 mb-3">
-            <label class="text-xs font-bold text-oliveDark">الشهر:</label>
-            <input id="monthInput" type="text" value="${state.monthName}" class="border border-[#cbd5b8] rounded-xl px-3 py-1 text-xs font-bold text-oliveDark bg-[#fafaf5]" />
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-3 bg-[#fafaf5] border border-[#e5ebd6] rounded-2xl px-3 py-2">
+            <span class="text-xs font-extrabold text-oliveDark">الشهر الحالي: ${state.monthLabel}</span>
+            <span class="text-[11px] text-gray-500 font-bold">يتم التحديد التلقائي حسب تاريخ جهازك</span>
           </div>
 
           <nav class="grid grid-cols-3 gap-1.5 bg-oliveSoft p-1 rounded-2xl">
@@ -795,11 +831,16 @@
         }
       };
 
-      const monthInput = document.getElementById("monthInput");
-      monthInput.onchange = async (e) => {
-        state.monthName = e.target.value;
-        await loadUserMonthData();
-      };
+      const jumpTodayBtn = document.getElementById("jumpTodayBtn");
+      if (jumpTodayBtn) {
+        jumpTodayBtn.onclick = () => {
+          const curToday = getTodayInfo();
+          state.monthKey = curToday.monthKey;
+          state.monthLabel = curToday.monthLabel;
+          state.selectedDay = curToday.selectedDay;
+          render();
+        };
+      }
 
       document.querySelectorAll(".tab-btn").forEach((btn) => {
         btn.onclick = () => {
